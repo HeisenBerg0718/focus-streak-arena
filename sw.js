@@ -1,4 +1,4 @@
-const CACHE_NAME = 'focus-streak-arena-v1';
+const CACHE_NAME = 'focus-streak-arena-v2';
 const ASSETS = [
   './',
   './index.html',
