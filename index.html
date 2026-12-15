@@ -2664,11 +2664,37 @@
         }
       }
 
+      function setFocusCloudFeedback(msg, isError) {
+        const subEl = document.getElementById('focusCloudStatusSub');
+        if (!subEl) return;
+        subEl.textContent = msg;
+        subEl.className = isError ? 'text-red-400 font-semibold' : 'text-emerald-300';
+      }
+
+      function focusDataWeight(d) {
+        if (!d || typeof d !== 'object') return 0;
+        return (Array.isArray(d.sessions) ? d.sessions.length * 10 : 0)
+          + (Array.isArray(d.tasks) ? d.tasks.length * 3 : 0)
+          + (Array.isArray(d.mocks) ? d.mocks.length * 5 : 0)
+          + (Array.isArray(d.revisions) ? d.revisions.length * 3 : 0)
+          + (Array.isArray(d.top3) ? d.top3.filter(x => x && x.text).length * 2 : 0);
+      }
+
       async function pushFocusToCloud() {
-        if (!faDb || !faUser) return;
+        if (!faDb || !faUser) return false;
         try {
           await faDb.collection('focus_arena_sync').doc(faUser.uid).set(buildFocusCloudPayload(), { merge: true });
-        } catch (e) {}
+          const t = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+          setFocusCloudFeedback(`Synced at ${t} ✓ — Phone & Laptop live sync active.`, false);
+          return true;
+        } catch (e) {
+          const code = (e && e.code) ? e.code : '';
+          const msg = code.includes('permission')
+            ? '⚠️ Blocked by Firebase Rules: allow read, write on focus_arena_sync/{userId} in Firestore Rules.'
+            : `⚠️ Sync failed: ${(e && e.message) ? e.message : 'Check internet / Firestore rules'}`;
+          setFocusCloudFeedback(msg, true);
+          return false;
+        }
       }
 
       function scheduleFocusCloudPush() {
@@ -2695,16 +2721,35 @@
                 await pushFocusToCloud();
               } else {
                 const data = snap.data();
-                if (data && data.clientId !== FOCUS_CLOUD_CLIENT_ID) {
+                const cloudWeight = focusDataWeight(data);
+                const localWeight = focusDataWeight(state);
+                if (cloudWeight === 0 && localWeight > 0) {
+                  await pushFocusToCloud();
+                } else if (data && data.clientId !== FOCUS_CLOUD_CLIENT_ID) {
                   applyFocusCloudPayload(data);
+                  const t = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                  setFocusCloudFeedback(`Pulled latest cloud progress at ${t} ✓`, false);
                 }
               }
-            } catch (e) {}
+            } catch (e) {
+              const code = (e && e.code) ? e.code : '';
+              const msg = code.includes('permission')
+                ? '⚠️ Blocked by Firebase Rules: allow read, write on focus_arena_sync/{userId} in Firestore Rules.'
+                : `⚠️ Cloud read failed: ${(e && e.message) ? e.message : 'Check Firestore rules'}`;
+              setFocusCloudFeedback(msg, true);
+            }
             faUnsub = docRef.onSnapshot(snap => {
               if (!snap.exists) return;
               const data = snap.data();
               if (data && data.clientId !== FOCUS_CLOUD_CLIENT_ID) {
+                if (focusDataWeight(data) === 0 && focusDataWeight(state) > 0) return;
                 applyFocusCloudPayload(data);
+                const t = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                setFocusCloudFeedback(`Live update received at ${t} ✓`, false);
+              }
+            }, err => {
+              if (err && err.code && err.code.includes('permission')) {
+                setFocusCloudFeedback('⚠️ Blocked by Firebase Rules: allow read, write on focus_arena_sync/{userId} in Firestore Rules.', true);
               }
             });
           });
@@ -2731,8 +2776,10 @@
         }
       });
       document.getElementById('focusCloudForcePushBtn')?.addEventListener('click', async () => {
-        await pushFocusToCloud();
-        if (typeof showToast === 'function') showToast('Progress synced to Cloud!');
+        const ok = await pushFocusToCloud();
+        if (typeof showToast === 'function') {
+          showToast(ok ? 'Progress synced to Cloud!' : 'Sync blocked — check Cloud Sync status!');
+        }
       });
       document.getElementById('focusGoogleSignOutBtn')?.addEventListener('click', async () => {
         if (faAuth) await faAuth.signOut();
